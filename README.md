@@ -59,6 +59,18 @@ them explicitly for the sender policy you are proving.
 Restart MCP clients after changing environment variables or replacing the
 binary.
 
+## Local monitoring boundary
+
+The [stdio server](src/main.rs) uses the configured OCI CLI context for
+[live reads](src/live.rs). Scope the profile to the resources under
+investigation. Treat [snapshot output](src/snapshot.rs) as a separate
+local file permission even when the provider operations are read-only.
+
+With fixture data, check an allowed aggregate, a mismatched resource
+scope and the redaction of exported output. Keep artifacts out of
+protocol logs. If a change broadens access, stop the process and restore
+the previous profile and output directory permissions before restarting.
+
 ## Local Checks
 
 ```bash
