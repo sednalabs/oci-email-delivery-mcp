@@ -47,6 +47,25 @@ fn is_rate_limited(stderr: &str) -> bool {
         || compact.contains("status:429")
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ToolErrorReport {
+    pub status: &'static str,
+    pub error: &'static str,
+    pub message: String,
+    pub raw_payload_returned: bool,
+}
+
+impl From<OciEmailError> for ToolErrorReport {
+    fn from(error: OciEmailError) -> Self {
+        Self {
+            status: "blocked",
+            error: error.code(),
+            message: error.redacted_message(),
+            raw_payload_returned: false,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -73,23 +92,47 @@ mod tests {
 
         assert_eq!(error.code(), "oci_cli_rate_limited");
     }
-}
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct ToolErrorReport {
-    pub status: &'static str,
-    pub error: &'static str,
-    pub message: String,
-    pub raw_payload_returned: bool,
-}
+    #[test]
+    fn tool_error_report_preserves_codes_format_and_redaction() {
+        for (stderr, expected_code) in [
+            (
+                r#"TransientServiceError: {"status":429} token fixture-secret recipient@example.invalid"#,
+                "oci_cli_rate_limited",
+            ),
+            (
+                "ordinary failure token fixture-secret recipient@example.invalid",
+                "oci_cli_failed",
+            ),
+        ] {
+            let report = ToolErrorReport::from(OciEmailError::Cli {
+                command: "email suppression list".to_string(),
+                status: Some(1),
+                stderr: stderr.to_string(),
+            });
+            let encoded = serde_json::to_value(&report).unwrap();
 
-impl From<OciEmailError> for ToolErrorReport {
-    fn from(error: OciEmailError) -> Self {
-        Self {
-            status: "blocked",
-            error: error.code(),
-            message: error.redacted_message(),
-            raw_payload_returned: false,
+            assert_eq!(report.status, "blocked");
+            assert_eq!(report.error, expected_code);
+            assert!(!report.raw_payload_returned);
+            assert!(report.message.starts_with("OCI CLI command failed:"));
+            assert!(!report.message.contains("fixture-secret"));
+            assert!(!report.message.contains("recipient@example.invalid"));
+            assert_eq!(
+                encoded,
+                serde_json::json!({
+                    "status": "blocked",
+                    "error": expected_code,
+                    "message": report.message,
+                    "raw_payload_returned": false,
+                })
+            );
         }
+
+        let missing = ToolErrorReport::from(OciEmailError::MissingCompartment);
+        assert_eq!(missing.status, "blocked");
+        assert_eq!(missing.error, "missing_compartment");
+        assert!(!missing.raw_payload_returned);
+        assert!(missing.message.starts_with("missing OCI compartment id;"));
     }
 }
